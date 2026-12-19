@@ -37,14 +37,27 @@ def parse_quec_manufacturer_bytes(data: bytes) -> QuecBleAdvInfo | None:
         version = struct.unpack(">h", data[4:6])[0]
         pk_len = data[6]
         pk_end = 7 + pk_len
+        if pk_end >= len(data):
+            return None
         pk = data[7:pk_end].decode("utf-8", errors="replace")
         dk_len = data[pk_end]
         dk_start = pk_end + 1
         dk_end = dk_start + dk_len
-        dk = data[dk_start:dk_end].hex().upper()
+        if dk_end >= len(data):
+            return None
         status = data[dk_end]
-        flags_hi_idx = pk_len + 10 + dk_len
-        flags = (data[flags_hi_idx] << 8) | data[flags_hi_idx + 1] if len(data) >= flags_hi_idx + 2 else 0
+        flags_lo_idx = dk_end + 1
+        flags_hi_idx = dk_end + 2
+        flags = (
+            (data[flags_hi_idx] << 8) | data[flags_lo_idx]
+            if len(data) > flags_hi_idx
+            else 0
+        )
+        dk = data[dk_start:dk_end].hex()
+        if (flags & 0x0100) and dk.endswith("0"):
+            dk = dk[:-1]
+        if flags & 0x1000:
+            dk = dk.upper()
         return QuecBleAdvInfo(tag, version, pk, dk, status, flags)
     except Exception as exc:
         _LOGGER.debug("Failed parsing Quectel advertisement bytes: %s", exc)
@@ -74,13 +87,13 @@ def extract_quec_info_from_manufacturer_data(manufacturer_data: dict[int, bytes]
 def derive_quectel_session(dk: str, random_str: str) -> tuple[str, str, bytes, bytes]:
     """Derives AES session key & IV matching QuecCustomBleChannel.java:
 
-    strHash = SHA256(dk.upper()).hex_lowercase()
+    strHash = SHA256(dk).hex_lowercase()
     bindingKey = strHash[:32]
     authToken = SHA256(f"{bindingKey};{random_str}").hex_lowercase()
     aesKey = bytes.fromhex(bindingKey)
     aesIv = random_str.encode('utf-8')
     """
-    clean_dk = dk.strip().upper()
+    clean_dk = dk.strip()
     full_dk_hash = hashlib.sha256(clean_dk.encode("utf-8")).hexdigest().lower()
     binding_key = full_dk_hash[: len(full_dk_hash) // 2]
     auth_token = hashlib.sha256(f"{binding_key};{random_str}".encode("utf-8")).hexdigest().lower()
@@ -108,11 +121,12 @@ def aes_cbc_decrypt(ciphertext: bytes, key: bytes, iv: bytes) -> bytes:
 
 
 def garble_buffer(buf: bytes) -> bytes:
-    """Escapes 0xAA with 0x55 matching EncodeTools.garbleBuffer."""
+    """Escapes 0xAA followed by 0xAA or 0x55 with 0x55 matching EncodeTools.garbleBuffer."""
     out = bytearray()
-    for b in buf:
+    n = len(buf)
+    for i, b in enumerate(buf):
         out.append(b)
-        if b == 0xAA:
+        if b == 0xAA and (i + 1) < n and buf[i + 1] in (0xAA, 0x55):
             out.append(0x55)
     return bytes(out)
 
@@ -230,6 +244,10 @@ def decode_ttlv_payload(payload: bytes) -> dict[int, Any]:
 class QuectelFrameStreamParser:
     """Assembles and decodes incoming notification chunks across BLE MTU boundaries."""
 
+    MIN_PAYLOAD_LEN = 5
+    MAX_PAYLOAD_LEN = 4096
+    MAX_BUF_SIZE = 16384
+
     def __init__(self) -> None:
         self.raw_buf = bytearray()
         self.aes_key: bytes | None = None
@@ -242,6 +260,8 @@ class QuectelFrameStreamParser:
     def feed(self, chunk: bytes) -> list[tuple[int, int, bytes]]:
         """Feeds raw BLE bytes and returns a list of (packet_id, cmd, decrypted_payload)."""
         self.raw_buf.extend(chunk)
+        if len(self.raw_buf) > self.MAX_BUF_SIZE:
+            del self.raw_buf[:-self.MAX_BUF_SIZE]
         frames: list[tuple[int, int, bytes]] = []
 
         while True:
@@ -261,6 +281,7 @@ class QuectelFrameStreamParser:
             n = len(self.raw_buf)
             expected_unstuffed_len: int | None = None
             found = False
+            invalid_sync = False
 
             while raw_idx < n:
                 b = self.raw_buf[raw_idx]
@@ -271,24 +292,33 @@ class QuectelFrameStreamParser:
 
                 if expected_unstuffed_len is None and len(unstuffed) >= 4:
                     payload_len = struct.unpack(">H", unstuffed[2:4])[0]
+                    if payload_len < self.MIN_PAYLOAD_LEN or payload_len > self.MAX_PAYLOAD_LEN:
+                        invalid_sync = True
+                        break
                     expected_unstuffed_len = payload_len + 4
 
                 if expected_unstuffed_len is not None and len(unstuffed) >= expected_unstuffed_len:
                     found = True
                     break
 
+            if invalid_sync:
+                del self.raw_buf[:2]
+                continue
+
             if not found:
                 break
 
-            # Consume the exact raw bytes corresponding to this unstuffed frame
-            del self.raw_buf[:raw_idx]
             frame = bytes(unstuffed[:expected_unstuffed_len])
-
             expected_cs = frame[4]
             calc_cs = sum(frame[5:]) & 0xFF
             if expected_cs != calc_cs:
                 _LOGGER.warning("Quectel checksum mismatch: expected 0x%02X, got 0x%02X", expected_cs, calc_cs)
+                # Only skip the false sync header so any real 0xAA 0xAA inside the span is preserved
+                del self.raw_buf[:2]
                 continue
+
+            # Consume the exact raw bytes corresponding to this validated frame
+            del self.raw_buf[:raw_idx]
 
             packet_id, cmd = struct.unpack(">HH", frame[5:9])
             raw_payload = frame[9:]

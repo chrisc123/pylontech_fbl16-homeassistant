@@ -36,8 +36,8 @@ FIELD_CHG_DISCHG_STATE: Final = 15     # 0=Idle, 1=Charging, 2=Discharging
 FIELD_PACK_VOLTAGE: Final = 16         # Terminal Pack Voltage (V)
 FIELD_CUTOFF_VOLTAGE: Final = 18       # Cutoff / Bus Voltage (V)
 FIELD_PACK_CURRENT: Final = 19         # Pack Current (A)
-FIELD_CELL_VOLTAGE_MIN: Final = 20     # Min Cell Voltage (V)
-FIELD_CELL_TEMP_MIN: Final = 21        # Min Cell Temperature (°C)
+FIELD_CELL_VOLTAGE_MIN: Final = 37     # Min Cell Voltage (V) (33-37)
+FIELD_CELL_TEMP_MIN: Final = 41        # Min Cell Temperature (°C) (33-41)
 FIELD_AMBIENT_TEMP: Final = 22         # Ambient Temperature (°C)
 FIELD_MOS_TEMP: Final = 23             # BMS MOS Temperature (°C)
 FIELD_SUGGESTED_CHG_V: Final = 24      # Suggested Charging Voltage (V)
@@ -65,8 +65,8 @@ FIELD_ENERGY_CHG_TODAY: Final = 51     # Daily energy charged (kWh)
 FIELD_ENERGY_DISCHG_TODAY: Final = 52  # Daily energy discharged (kWh)
 FIELD_ENERGY_CHG_TOTAL: Final = 53     # Lifetime energy charged (kWh)
 FIELD_ENERGY_DISCHG_TOTAL: Final = 54  # Lifetime energy discharged (kWh)
-FIELD_CELL_VOLTAGES_BYTES: Final = 100 # 16x uint16 big-endian mV (32 bytes)
-FIELD_CELL_TEMPS_BYTES: Final = 99     # 16x int16 big-endian 0.1°C (32 bytes)
+FIELD_CELL_VOLTAGES_BYTES: Final = 100 # 16x uint16 big-endian mV (32 bytes; some fw swaps 99/100, auto-detected)
+FIELD_CELL_TEMPS_BYTES: Final = 99     # 16x int16 big-endian 0.1°C (32 bytes; some fw swaps 99/100, auto-detected)
 FIELD_MODULE_SN: Final = 101           # Module Serial Number string
 FIELD_TOTAL_CYCLES: Final = 102        # Battery cycle count
 FIELD_REMAINING_HEATING_TIME: Final = 159 # Remaining heating time (minutes)
@@ -74,4 +74,8 @@ FIELD_MAX_TARGET_SOC: Final = 161      # Target / Max Charge SOC (%)
 FIELD_GRID_CUTOFF_SOC: Final = 162     # Grid Cutoff SOC (%)
 FIELD_RESERVE_SOC: Final = 163         # Backup Reserve SOC (%)
 FIELD_HEATER_STATE: Final = 164        # Secondary heater state (0=Off, 1=On)
+
+# Quectel TTLV sentinel values for unsupported / inactive / N/A numeric fields
+TTLV_INVALID_INT32: Final = 2147483647      # 0x7FFFFFFF ("N/A" sentinel in Quectel TTLV)
+TTLV_INVALID_INT32_NEG: Final = -2147483648 # -0x80000000
 

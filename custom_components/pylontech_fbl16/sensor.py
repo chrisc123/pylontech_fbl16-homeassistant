@@ -23,6 +23,7 @@ from homeassistant.const import (
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -271,6 +272,8 @@ PACK_SENSORS: tuple[Fbl16SensorEntityDescription, ...] = (
     Fbl16SensorEntityDescription(
         key="system_state",
         name="System State",
+        device_class=SensorDeviceClass.ENUM,
+        options=["Standby", "Running", "Alarm", "Fault"],
         icon="mdi:information-outline",
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda d: {
@@ -278,7 +281,7 @@ PACK_SENSORS: tuple[Fbl16SensorEntityDescription, ...] = (
             1: "Running",
             2: "Alarm",
             3: "Fault",
-        }.get(d.get("system_state"), "Unknown"),
+        }.get(d.get("system_state")),
         extra_attributes_fn=lambda d: {
             "raw_code": d.get("system_state"),
             "has_alarm": d.get("system_state") == 2,
@@ -288,16 +291,19 @@ PACK_SENSORS: tuple[Fbl16SensorEntityDescription, ...] = (
     Fbl16SensorEntityDescription(
         key="charge_discharge_status",
         name="Charge / Discharge Status",
+        device_class=SensorDeviceClass.ENUM,
+        options=["Idle", "Charging", "Discharging"],
         icon="mdi:swap-horizontal-bold",
         value_fn=lambda d: {
             0: "Idle",
             1: "Charging",
             2: "Discharging",
-        }.get(d.get("charge_discharge_status"), "Idle"),
+        }.get(d.get("charge_discharge_status")),
     ),
     Fbl16SensorEntityDescription(
         key="remaining_heating_time",
         name="Remaining Heating Time",
+        device_class=SensorDeviceClass.DURATION,
         icon="mdi:timer-outline",
         native_unit_of_measurement=UnitOfTime.MINUTES,
         entity_category=EntityCategory.DIAGNOSTIC,
@@ -395,6 +401,7 @@ class Fbl16Sensor(CoordinatorEntity[Fbl16DataUpdateCoordinator], SensorEntity):
     """Representation of a Pylontech FB-L-16 sensor."""
 
     entity_description: Fbl16SensorEntityDescription
+    _attr_has_entity_name = True
 
     def __init__(
         self,
@@ -405,18 +412,12 @@ class Fbl16Sensor(CoordinatorEntity[Fbl16DataUpdateCoordinator], SensorEntity):
         super().__init__(coordinator)
         self.entity_description = description
         self._attr_unique_id = f"{coordinator.address}_{description.key}"
-
-        # Dynamic Device Info
-        dev_model = coordinator.data.get("device_model", "FB-L-16") if coordinator.data else "FB-L-16"
-        dev_mfg = coordinator.data.get("manufacturer", "Pylontech") if coordinator.data else "Pylontech"
-        dev_sn = coordinator.data.get("system_sn") if coordinator.data else None
-
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, coordinator.address)},
-            name=f"{coordinator.name}",
-            manufacturer=dev_mfg,
-            model=dev_model,
-            serial_number=dev_sn,
+            connections={(dr.CONNECTION_BLUETOOTH, coordinator.address)},
+            name=coordinator.name,
+            manufacturer="Pylontech",
+            model="FB-L-16",
         )
 
     @property

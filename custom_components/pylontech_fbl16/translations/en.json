@@ -10,7 +10,7 @@
       },
       "user": {
         "title": "Add Pylontech FB-L-16 Battery",
-        "description": "Enter the Bluetooth MAC address and Quectel Device Key for your battery.",
+        "description": "Enter the Bluetooth MAC address and Quectel Device Key for your battery. Leave the Device Key blank to auto-detect it from nearby BLE advertisements.",
         "data": {
           "address": "Bluetooth MAC Address",
           "device_key": "Quectel Device Key (hex)",
@@ -18,8 +18,13 @@
         }
       }
     },
+    "error": {
+      "invalid_address": "Please enter a valid Bluetooth MAC address (e.g. AA:BB:CC:DD:EE:FF).",
+      "invalid_device_key": "Quectel Device Key cannot be empty."
+    },
     "abort": {
-      "already_configured": "This battery is already configured in Home Assistant."
+      "already_configured": "This battery is already configured in Home Assistant.",
+      "not_supported": "This Bluetooth device is not a supported Pylontech battery."
     }
   }
 }

@@ -5,10 +5,10 @@ from __future__ import annotations
 import logging
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_ADDRESS, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.const import CONF_ADDRESS, EVENT_HOMEASSISTANT_STOP, Platform
+from homeassistant.core import Event, HomeAssistant
 
-from .const import CONF_DEVICE_KEY, DOMAIN
+from .const import CONF_DEVICE_KEY
 from .coordinator import Fbl16DataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -34,7 +34,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Start persistent BLE telemetry stream task in background
     await coordinator.async_start_streaming()
 
-    # Forward setup to sensor platform
+    # Cleanly release the battery's single BLE slot on Home Assistant shutdown
+    async def _async_stop(_event: Event) -> None:
+        await coordinator.async_stop_streaming()
+
+    entry.async_on_unload(
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_stop)
+    )
+
+    # Forward setup to sensor and binary_sensor platforms
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     return True
@@ -42,10 +50,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
-    coordinator: Fbl16DataUpdateCoordinator = entry.runtime_data
+    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unload_ok:
+        coordinator: Fbl16DataUpdateCoordinator = entry.runtime_data
+        await coordinator.async_stop_streaming()
 
-    # Stop background streaming task and disconnect BLE client cleanly
-    await coordinator.async_stop_streaming()
-
-    # Unload platforms
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    return unload_ok

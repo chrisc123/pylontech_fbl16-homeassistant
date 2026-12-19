@@ -13,6 +13,7 @@ from homeassistant.components.binary_sensor import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -34,7 +35,7 @@ BINARY_SENSORS: tuple[Fbl16BinarySensorEntityDescription, ...] = (
         name="Problem",
         device_class=BinarySensorDeviceClass.PROBLEM,
         entity_category=EntityCategory.DIAGNOSTIC,
-        is_on_fn=lambda d: d.get("system_state") in (2, 3),
+        is_on_fn=lambda d: None if d.get("system_state") is None else d.get("system_state") in (2, 3),
     ),
     Fbl16BinarySensorEntityDescription(
         key="heater",
@@ -57,7 +58,6 @@ async def async_setup_entry(
         Fbl16BinarySensor(
             coordinator=coordinator,
             description=description,
-            entry=entry,
         )
         for description in BINARY_SENSORS
     ]
@@ -74,7 +74,6 @@ class Fbl16BinarySensor(CoordinatorEntity[Fbl16DataUpdateCoordinator], BinarySen
         self,
         coordinator: Fbl16DataUpdateCoordinator,
         description: Fbl16BinarySensorEntityDescription,
-        entry: ConfigEntry,
     ) -> None:
         """Initialize the binary sensor."""
         super().__init__(coordinator)
@@ -82,7 +81,8 @@ class Fbl16BinarySensor(CoordinatorEntity[Fbl16DataUpdateCoordinator], BinarySen
         self._attr_unique_id = f"{coordinator.address}_{description.key}"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, coordinator.address)},
-            name=f"Pylontech FB-L-16 ({coordinator.address})",
+            connections={(dr.CONNECTION_BLUETOOTH, coordinator.address)},
+            name=coordinator.name,
             manufacturer="Pylontech",
             model="FB-L-16",
         )
