@@ -22,6 +22,8 @@ from .const import (
     CMD_LOGIN_REQ,
     CMD_LOGIN_RESP,
     CMD_TELEMETRY_STREAM,
+    CMD_TTLV_READ_REQ,
+    CMD_TTLV_READ_RESP,
     DOMAIN,
     FIELD_AMBIENT_TEMP,
     FIELD_CAPACITY_CHG_TODAY,
@@ -106,6 +108,7 @@ class Fbl16DataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         address: str,
         device_key: str,
         name: str = "Pylontech FB-L-16",
+        config_entry_id: str | None = None,
     ) -> None:
         """Initialize the coordinator."""
         super().__init__(
@@ -116,9 +119,11 @@ class Fbl16DataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self.address = address
         self.device_key = device_key
+        self._config_entry_id = config_entry_id
         self._client: BleakClient | None = None
         self._parser = QuectelFrameStreamParser()
         self._ttlv_queue: asyncio.Queue[tuple[int, int, dict[int, Any]]] = asyncio.Queue()
+        self._probe_queue: asyncio.Queue[tuple[int, int, bytes]] | None = None
         self._stream_task: asyncio.Task | None = None
         self._restart_handle: asyncio.TimerHandle | None = None
         self._packet_id = 1
@@ -302,7 +307,12 @@ class Fbl16DataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Notification handler for characteristic 0x9C40."""
         try:
             for pid, cmd, payload in self._parser.feed(bytes(data)):
-                if cmd == CMD_TELEMETRY_STREAM:
+                if self._probe_queue is not None:
+                    try:
+                        self._probe_queue.put_nowait((pid, cmd, payload))
+                    except asyncio.QueueFull:
+                        pass
+                if cmd in (CMD_TELEMETRY_STREAM, CMD_TTLV_READ_RESP):
                     ttlv = decode_ttlv_payload(payload)
                     # Primary telemetry is packed in Struct 33 / Struct 0
                     if 33 in ttlv and isinstance(ttlv[33], dict) and 0 in ttlv[33]:
@@ -312,6 +322,82 @@ class Fbl16DataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._ttlv_queue.put_nowait((pid, cmd, ttlv))
         except Exception as exc:
             _LOGGER.warning("Error processing BLE notification from %s: %s", self.address, exc)
+
+    async def async_request_telemetry(
+        self,
+        ttlv_ids: list[int] | None = None,
+        timeout: float = 5.0,
+    ) -> dict[str, Any]:
+        """Send a read-only Quectel TTLV read request (cmd 0x0011) and capture replies."""
+        if not self._client or not self._client.is_connected or not self._parser.aes_key or not self._parser.aes_iv:
+            _LOGGER.warning(
+                "Cannot request telemetry from %s: not connected or not authenticated.",
+                self.address,
+            )
+            return {"connected": False, "responses": []}
+
+        ids = [33] if ttlv_ids is None else [int(tid) for tid in ttlv_ids]
+        payload = b"".join(struct.pack(">H", tid & 0xFFFF) for tid in ids)
+        pid = self._next_packet_id()
+        frame = build_quec_frame(
+            CMD_TTLV_READ_REQ,
+            payload,
+            packet_id=pid,
+            aes_key=self._parser.aes_key,
+            aes_iv=self._parser.aes_iv,
+        )
+
+        probe_queue: asyncio.Queue[tuple[int, int, bytes]] = asyncio.Queue(maxsize=32)
+        self._probe_queue = probe_queue
+        responses: list[dict[str, Any]] = []
+        try:
+            _LOGGER.info(
+                "Sending TTLV read request to %s: pid=%d, cmd=0x%04X, ids=%s, payload=%s",
+                self.address,
+                pid,
+                CMD_TTLV_READ_REQ,
+                ids,
+                payload.hex(),
+            )
+            await self._client.write_gatt_char(QUEC_CHAR_UUID, frame, response=False)
+            deadline = time.monotonic() + timeout
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                try:
+                    rx_pid, rx_cmd, rx_payload = await asyncio.wait_for(
+                        probe_queue.get(), timeout=remaining
+                    )
+                except asyncio.TimeoutError:
+                    break
+                decoded = decode_ttlv_payload(rx_payload) if rx_payload else {}
+                entry_info = {
+                    "pid": rx_pid,
+                    "cmd": f"0x{rx_cmd:04X}",
+                    "payload_len": len(rx_payload),
+                    "ttlv_keys": sorted(decoded.keys()),
+                    "raw_hex": rx_payload[:64].hex(),
+                }
+                responses.append(entry_info)
+                _LOGGER.info(
+                    "TTLV probe RX from %s: pid=%d, cmd=0x%04X, len=%dB, keys=%s, hex=%s",
+                    self.address,
+                    rx_pid,
+                    rx_cmd,
+                    len(rx_payload),
+                    entry_info["ttlv_keys"],
+                    entry_info["raw_hex"],
+                )
+        finally:
+            self._probe_queue = None
+
+        return {
+            "connected": True,
+            "sent_pid": pid,
+            "sent_ids": ids,
+            "responses": responses,
+        }
 
     async def _wait_for_cmd(self, expected_cmd: int, timeout: float = 10.0) -> dict[int, Any]:
         """Wait for a specific Quectel command response from the handshake queue."""
@@ -358,7 +444,13 @@ class Fbl16DataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         try:
             dev_reg = dr.async_get(self.hass)
-            device = dev_reg.async_get_device(identifiers={(DOMAIN, self.address)})
+            if hasattr(dev_reg, "async_get_device_by_identifier") and self._config_entry_id:
+                device = dev_reg.async_get_device_by_identifier(
+                    (DOMAIN, self.address),
+                    self._config_entry_id,
+                )
+            else:
+                device = dev_reg.async_get_device(identifiers={(DOMAIN, self.address)})
             if device is not None:
                 dev_reg.async_update_device(
                     device.id,

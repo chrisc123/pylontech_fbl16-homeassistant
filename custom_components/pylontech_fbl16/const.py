@@ -19,6 +19,11 @@ CMD_CHALLENGE_RESP: Final = 0x7033  # Response with random challenge
 CMD_LOGIN_REQ: Final = 0x7034       # Send authToken to authenticate
 CMD_LOGIN_RESP: Final = 0x7035      # Authentication result (id 3: 0=success)
 CMD_TELEMETRY_STREAM: Final = 0x0014 # Unsolicited live battery telemetry broadcast
+CMD_TTLV_READ_REQ: Final = 0x0011   # Request TTLV property IDs (EncodeTools cmd == 17)
+CMD_TTLV_READ_RESP: Final = 0x0012  # Response to TTLV property read request
+
+# Service Names
+SERVICE_REQUEST_TELEMETRY: Final = "request_telemetry"
 
 # Configuration Flow Keys
 CONF_DEVICE_KEY: Final = "device_key"

@@ -12,7 +12,7 @@ A local, cloud-free Home Assistant integration for the **Pylontech FB-L-16** (Fi
 - **100% Local & Cloud-Free**: Communicates directly with the battery's onboard Quectel BLE module. No cloud accounts, manufacturer bridges, or Wi-Fi connections required.
 - **Auto-Discovery**: Automatically discovers `PY_FBL16_*` batteries broadcasting nearby and auto-populates the Quectel Device Key (`dk`).
 - **ESPHome Bluetooth Proxy Support**: Fully compatible with Home Assistant's native Bluetooth subsystem (`bleak-retry-connector`). Works via local Bluetooth dongles or ESPHome Bluetooth Proxies.
-- **Streaming Telemetry (Dynamic Push)**: Subscribes directly to the battery's unsolicited BLE telemetry stream without polling overhead. Dynamically updates entities whenever the battery pushes data (every ~35–75s when actively charging/discharging, or ~300s when idle).
+- **Streaming Telemetry (Local Push)**: Subscribes directly to the battery's unsolicited BLE telemetry stream without polling overhead. Updates entities whenever the battery pushes data (on a fixed **5-minute / 300-second** schedule).
 - **Comprehensive Sensors (68 Entities: 60 Enabled by Default, 8 Diagnostic/Capacity Disabled by Default)**:
   - **Pack State**: State of Charge (%), State of Health (%), Terminal Voltage (V), Cutoff Voltage (V), Current (A), Instantaneous Power (W).
   - **System Status & Alarms**: `binary_sensor` Problem (`device_class: problem`), `sensor` System State (`Standby` / `Running` / `Alarm` / `Fault`), `sensor` Charge / Discharge Status (`Idle` / `Charging` / `Discharging`).
@@ -52,6 +52,7 @@ A local, cloud-free Home Assistant integration for the **Pylontech FB-L-16** (Fi
            ├── config_flow.py
            ├── binary_sensor.py
            ├── sensor.py
+           ├── services.yaml
            ├── strings.json
            └── translations/
                └── en.json
@@ -85,12 +86,12 @@ If the battery is not discovered automatically:
 
 ### Telemetry Broadcast & Update Frequency
 
-The battery uses an unsolicited, event-driven BLE broadcast model rather than traditional active polling:
-- **Active State (Charging / Discharging)**: When current is actively flowing through the battery, telemetry packets are broadcast frequently (typically every **35 to 75 seconds**).
-- **Idle / Standby State (Floating / Nighttime)**: When the battery is resting with pack current near 0 A, the dongle firmware automatically enters power-saving mode and throttles reporting to **once every ~300 seconds (5 minutes)**.
-- **Initial Telemetry Broadcast**: When Home Assistant first boots or reconnects, entities will populate as soon as the first broadcast packet is received (within 35s–300s depending on battery activity).
-- **Pure Local Push**: The integration operates in event-driven `local_push` mode with no rigid polling deadlines. Entities retain their cached values throughout the 5-minute standby intervals without flickering to unavailable.
-- **Fixed Firmware Behavior**: This reporting interval is hardcoded in the Pylontech dongle firmware and is not configurable in the official mobile app or Home Assistant.
+The battery uses an unsolicited BLE broadcast model rather than traditional active polling:
+- **Fixed 5-Minute Schedule (300 seconds)**: The dongle broadcasts full telemetry on a fixed **300-second** interval (`Upload Interval = 300s`, `Sampling Interval = 300s` reported in Dongle `Struct 5`), regardless of whether the battery is charging, discharging, or idle.
+- **Initial Telemetry Broadcast**: When Home Assistant first boots or reconnects, entities populate as soon as the next broadcast tick arrives (up to **5 minutes**).
+- **Pure Local Push**: The integration operates in event-driven `local_push` mode. Entities keep their cached values between broadcasts, are marked `unavailable` if no telemetry arrives for **15 minutes**, and trigger an automatic reconnect if a supposedly connected link is silent for **11 minutes**.
+- **Fixed Firmware Behavior**: This reporting interval is controlled by the Pylontech dongle firmware and is not configurable in the official mobile app.
+- **Optional Diagnostic Service (`pylontech_fbl16.request_telemetry`)**: Sends a read-only Quectel TTLV read request (`cmd 0x0011`, e.g., `ttlv_ids: [33]`) over the active BLE connection to test whether a given firmware version responds to on-demand telemetry reads.
 
 ---
 
