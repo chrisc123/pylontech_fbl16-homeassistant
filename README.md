@@ -52,7 +52,6 @@ A local, cloud-free Home Assistant integration for the **Pylontech FB-L-16** (Fi
            ├── config_flow.py
            ├── binary_sensor.py
            ├── sensor.py
-           ├── services.yaml
            ├── strings.json
            └── translations/
                └── en.json
@@ -91,7 +90,6 @@ The battery uses an unsolicited BLE broadcast model rather than traditional acti
 - **Initial Telemetry Broadcast**: When Home Assistant first boots or reconnects, entities populate as soon as the next broadcast tick arrives (up to **5 minutes**).
 - **Pure Local Push**: The integration operates in event-driven `local_push` mode. Entities keep their cached values between broadcasts, are marked `unavailable` if no telemetry arrives for **15 minutes**, and trigger an automatic reconnect if a supposedly connected link is silent for **11 minutes**.
 - **Fixed Firmware Behavior**: This reporting interval is controlled by the Pylontech dongle firmware and is not configurable in the official mobile app.
-- **Optional Diagnostic Service (`pylontech_fbl16.request_telemetry`)**: Sends a read-only Quectel TTLV read request (`cmd 0x0011`, e.g., `ttlv_ids: [33]`) over the active BLE connection to test whether a given firmware version responds to on-demand telemetry reads.
 
 ---
 
